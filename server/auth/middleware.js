@@ -14,6 +14,11 @@ export function requireRole(...roles) {
   };
 }
 
+export function requireReady(req, res, next) {
+  if (req.session?.user?.forcePasswordChange) return res.status(403).json({ error: 'Change your temporary password before continuing.', code: 'PASSWORD_CHANGE_REQUIRED' });
+  next();
+}
+
 export function requireCsrf(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const token = req.get('x-csrf-token');

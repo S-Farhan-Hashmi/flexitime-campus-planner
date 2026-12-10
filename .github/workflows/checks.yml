@@ -1,0 +1,51 @@
+name: checks
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: flexitime
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d flexitime"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      PORT: 8000
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/flexitime
+      SESSION_SECRET: test-only-session-secret-for-github-actions
+      DEMO_MODE: "true"
+      SEED_STUDENT_PASSWORD: CampusStudent2026
+      SEED_FACULTY_PASSWORD: CampusFaculty2026
+      SEED_COORDINATOR_PASSWORD: CampusCoordinator2026
+      PG_POOL_MAX: 3
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint
+      - name: Start app with startup migrations and seed
+        run: |
+          npm start > /tmp/flexitime.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:8000/healthz; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/flexitime.log
+          exit 1
+      - run: node scripts/smoke.mjs

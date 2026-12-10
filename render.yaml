@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm ci
-    startCommand: npm run migrate && npm run seed && node server/index.js
+    startCommand: node server/index.js
     healthCheckPath: /healthz
     envVars:
       - key: NODE_ENV
@@ -25,6 +25,8 @@ services:
         generateValue: true
       - key: TZ
         value: Asia/Kolkata
+      - key: PG_POOL_MAX
+        value: "3"
 databases:
   - name: flexitime-db
     plan: free

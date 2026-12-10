@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {seed} from '../js/seed.js';
 import {dayScore,allScores,validateDeadline,countMajor,attendanceInfo,validateSwap,balanceProposal} from '../js/rules.js';
+import {evaluateSwapTarget} from '../server/rules/index.js';
 
 const copy=()=>structuredClone(seed);
 
@@ -59,4 +60,11 @@ test('balance: proposal is conservative and never moves official entries',()=>{
   assert.ok(proposal.after.length===6);
   assert.ok(proposal.moves.every(m=>m.oldDay>=0&&m.oldDay<=5&&m.proposedDay>=0&&m.proposedDay<=4));
   assert.equal(s.timetable.some(x=>x.personal),false);
+});
+
+test('server swap target checks overlap and consecutive-class policy',()=>{
+  const classes=[{weekday:1,slot:1,span:1},{weekday:1,slot:3,span:1},{weekday:1,slot:4,span:1}];
+  assert.equal(evaluateSwapTarget(classes,{weekday:1,slot:3,maxConsecutive:3}).ok,false);
+  assert.equal(evaluateSwapTarget(classes,{weekday:1,slot:0,maxConsecutive:3}).ok,true);
+  assert.deepEqual(evaluateSwapTarget(classes,{weekday:1,slot:2,maxConsecutive:2}),{ok:false,reason:'That move would create 4 consecutive classes (limit 2).'});
 });

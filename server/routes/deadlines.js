@@ -1,62 +1,32 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../db.js';
-import { requireAuth, requireRole } from '../auth/middleware.js';
+import { pool, query } from '../db.js';
+import { requireAuth, requireRole, requireReady } from '../auth/middleware.js';
 
-export const deadlinesRouter = Router();
-deadlinesRouter.use(requireAuth);
-const bodySchema = z.object({ courseId: z.string().uuid(), batch: z.string().trim().min(1).max(40), title: z.string().trim().min(1).max(180), type: z.string().trim().min(1).max(40), weight: z.enum(['major','minor']), dueAt: z.string().datetime() });
-
-deadlinesRouter.get('/', async (req, res, next) => {
-  try {
-    if (req.session.user.role === 'coordinator') {
-      const rows = await query('SELECT d.* FROM deadlines d ORDER BY d.due_at');
-      return res.json({ deadlines: rows.rows });
-    }
-    if (req.session.user.role === 'faculty') {
-      const rows = await query('SELECT d.* FROM deadlines d JOIN courses c ON c.id=d.course_id WHERE c.faculty_id=$1 ORDER BY d.due_at', [req.session.user.id]);
-      return res.json({ deadlines: rows.rows });
-    }
-    const profile = await query('SELECT batch FROM student_profiles WHERE user_id=$1', [req.session.user.id]);
-    if (!profile.rowCount) return res.status(403).json({ error: 'Student profile is missing.' });
-    const rows = await query('SELECT d.* FROM deadlines d WHERE d.batch=$1 ORDER BY d.due_at', [profile.rows[0].batch]);
-    res.json({ deadlines: rows.rows });
-  } catch (error) { next(error); }
-});
-
-deadlinesRouter.post('/', requireRole('faculty'), async (req, res, next) => {
-  try {
-    const data = bodySchema.safeParse(req.body);
-    if (!data.success) return res.status(400).json({ error: 'Invalid deadline details.', details: data.error.flatten() });
-    const owns = await query('SELECT 1 FROM courses WHERE id=$1 AND faculty_id=$2', [data.data.courseId, req.session.user.id]);
-    if (!owns.rowCount) return res.status(403).json({ error: 'You can only add deadlines for your courses.' });
-    const result = await query('INSERT INTO deadlines(course_id,batch,title,type,weight,due_at,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *', [data.data.courseId,data.data.batch,data.data.title,data.data.type,data.data.weight,data.data.dueAt,req.session.user.id]);
-    res.status(201).json({ deadline: result.rows[0] });
-  } catch (error) { next(error); }
-});
-
-deadlinesRouter.patch('/:id', requireRole('faculty'), async (req, res, next) => {
-  try {
-    const id = z.string().uuid().safeParse(req.params.id);
-    const data = bodySchema.partial().safeParse(req.body);
-    if (!id.success || !data.success || !Object.keys(data.data).length) return res.status(400).json({ error: 'Invalid deadline update.' });
-    const existing = await query('SELECT d.id FROM deadlines d JOIN courses c ON c.id=d.course_id WHERE d.id=$1 AND c.faculty_id=$2', [id.data,req.session.user.id]);
-    if (!existing.rowCount) return res.status(404).json({ error: 'Deadline not found for your courses.' });
-    const fields = { courseId:'course_id', batch:'batch', title:'title', type:'type', weight:'weight', dueAt:'due_at' };
-    const sets = Object.entries(data.data).map(([key], i) => `${fields[key]}=$${i+1}`);
-    const values = Object.values(data.data);
-    values.push(id.data);
-    const result = await query(`UPDATE deadlines SET ${sets.join(',')} WHERE id=$${values.length} RETURNING *`, values);
-    res.json({ deadline: result.rows[0] });
-  } catch (error) { next(error); }
-});
-
-deadlinesRouter.delete('/:id', requireRole('faculty'), async (req, res, next) => {
-  try {
-    const id = z.string().uuid().safeParse(req.params.id);
-    if (!id.success) return res.status(400).json({ error: 'Invalid deadline id.' });
-    const result = await query('DELETE FROM deadlines d USING courses c WHERE d.course_id=c.id AND d.id=$1 AND c.faculty_id=$2 RETURNING d.id', [id.data,req.session.user.id]);
-    if (!result.rowCount) return res.status(404).json({ error: 'Deadline not found for your courses.' });
-    res.json({ ok: true });
-  } catch (error) { next(error); }
-});
+export const deadlinesRouter=Router();
+deadlinesRouter.use(requireAuth,requireReady);
+const schema=z.object({courseId:z.string().uuid(),batch:z.string().trim().min(1).max(40),title:z.string().trim().min(1).max(180),type:z.string().trim().min(1).max(40),weight:z.enum(['major','minor']),dueAt:z.string().datetime()});
+const dayKey=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
+async function checkDeadline(client,{batch,weight,dueAt,omitId=null}){
+  if(new Date(dueAt)<=new Date())return {ok:false,error:'Choose a future deadline date.'};
+  if(weight!=='major')return {ok:true};
+  const day=dayKey(dueAt);
+  const rules=(await client.query('SELECT max_major_per_day FROM rules WHERE id=true')).rows[0];
+  const count=(await client.query("SELECT count(*)::int n FROM deadlines WHERE batch=$1 AND weight='major' AND status='active' AND to_char(due_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD')=$2 AND ($3::uuid IS NULL OR id<>$3)",[batch,day,omitId])).rows[0].n;
+  if(count<rules.max_major_per_day)return {ok:true};
+  const alternatives=await client.query(`WITH days AS (SELECT d::date day FROM generate_series(($1::date+1)::timestamp,($1::date+7)::timestamp,interval '1 day') d WHERE extract(isodow from d) BETWEEN 1 AND 6), load AS (SELECT to_char(due_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') day,count(*) FILTER(WHERE weight='major')::int majors,count(*)::int total FROM deadlines WHERE batch=$2 AND status='active' GROUP BY 1) SELECT to_char(days.day,'YYYY-MM-DD') date,coalesce(load.majors,0)::int major_count,coalesce(load.total,0)::int total FROM days LEFT JOIN load ON load.day=to_char(days.day,'YYYY-MM-DD') WHERE coalesce(load.majors,0)<$3 ORDER BY coalesce(load.total,0),days.day LIMIT 3`,[day,batch,rules.max_major_per_day]);
+  return {ok:false,error:`${day} already has ${count} major deadline${count===1?'':'s'} (limit ${rules.max_major_per_day}).`,alternatives:alternatives.rows};
+}
+deadlinesRouter.get('/',async(req,res,next)=>{try{
+  const u=req.session.user;
+  if(u.role==='coordinator'){const r=await query('SELECT d.* FROM deadlines d ORDER BY d.due_at');return res.json({deadlines:r.rows})}
+  if(u.role==='faculty'){const r=await query('SELECT d.* FROM deadlines d JOIN courses c ON c.id=d.course_id WHERE c.faculty_id=$1 ORDER BY d.due_at',[u.id]);return res.json({deadlines:r.rows})}
+  const prof=await query('SELECT batch FROM student_profiles WHERE user_id=$1',[u.id]);if(!prof.rowCount)return res.status(403).json({error:'Student profile is missing.'});const r=await query('SELECT d.* FROM deadlines d WHERE d.batch=$1 ORDER BY d.due_at',[prof.rows[0].batch]);res.json({deadlines:r.rows});
+}catch(e){next(e)}});
+deadlinesRouter.post('/',requireRole('faculty'),async(req,res,next)=>{const p=schema.safeParse(req.body);if(!p.success)return res.status(400).json({error:'Invalid deadline details.'});try{
+  const created=await (async()=>{const c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`${p.data.batch}:${dayKey(p.data.dueAt)}`]);const own=await c.query('SELECT 1 FROM courses WHERE id=$1 AND faculty_id=$2',[p.data.courseId,req.session.user.id]);if(!own.rowCount)throw Object.assign(new Error('You can only schedule deadlines for your own courses.'),{status:403});const valid=await checkDeadline(c,p.data);if(!valid.ok)throw Object.assign(new Error(valid.error),{status:409,alternatives:valid.alternatives});const r=await c.query('INSERT INTO deadlines(course_id,batch,title,type,weight,due_at,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[p.data.courseId,p.data.batch,p.data.title,p.data.type,p.data.weight,p.data.dueAt,req.session.user.id]);await c.query('COMMIT');return r.rows[0]}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}})();res.status(201).json({deadline:created});
+}catch(e){if(e.status)return res.status(e.status).json({error:e.message,alternatives:e.alternatives});next(e)}});
+deadlinesRouter.patch('/:id',requireRole('faculty'),async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id),p=schema.partial().strict().safeParse(req.body);if(!id.success||!p.success||!Object.keys(p.data).length)return res.status(400).json({error:'Invalid deadline update.'});try{
+  const c=await pool.connect();try{await c.query('BEGIN');const existing=await c.query('SELECT d.*,c.faculty_id FROM deadlines d JOIN courses c ON c.id=d.course_id WHERE d.id=$1 FOR UPDATE',[id.data]);if(!existing.rowCount||existing.rows[0].faculty_id!==req.session.user.id)throw Object.assign(new Error('Deadline not found for your courses.'),{status:404});const d={...existing.rows[0],...p.data};const own=await c.query('SELECT 1 FROM courses WHERE id=$1 AND faculty_id=$2',[d.courseId||d.course_id,req.session.user.id]);if(!own.rowCount)throw Object.assign(new Error('You can only schedule deadlines for your own courses.'),{status:403});await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`${d.batch}:${dayKey(d.dueAt||d.due_at)}`]);const valid=await checkDeadline(c,{batch:d.batch,weight:d.weight,dueAt:d.dueAt||d.due_at,omitId:id.data});if(!valid.ok)throw Object.assign(new Error(valid.error),{status:409,alternatives:valid.alternatives});const map={courseId:'course_id',batch:'batch',title:'title',type:'type',weight:'weight',dueAt:'due_at'};const entries=Object.entries(p.data);const sets=entries.map(([k],i)=>`${map[k]}=$${i+1}`);const values=entries.map(([,v])=>v);values.push(id.data);const r=await c.query(`UPDATE deadlines SET ${sets.join(',')} WHERE id=$${values.length} RETURNING *`,values);await c.query('COMMIT');res.json({deadline:r.rows[0]})}catch(e){await c.query('ROLLBACK');if(e.status)return res.status(e.status).json({error:e.message,alternatives:e.alternatives});next(e)}finally{c.release()}
+}catch(e){next(e)}});
+deadlinesRouter.delete('/:id',requireRole('faculty'),async(req,res,next)=>{try{const p=z.string().uuid().safeParse(req.params.id);if(!p.success)return res.status(400).json({error:'Invalid deadline id.'});const r=await query('DELETE FROM deadlines d USING courses c WHERE d.course_id=c.id AND d.id=$1 AND c.faculty_id=$2 RETURNING d.id',[p.data,req.session.user.id]);if(!r.rowCount)return res.status(404).json({error:'Deadline not found for your courses.'});res.json({ok:true})}catch(e){next(e)}});
