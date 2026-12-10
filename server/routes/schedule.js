@@ -1,0 +1,206 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { pool, query } from '../db.js';
+import { requireAuth, requireReady, requireRole } from '../auth/middleware.js';
+import { slotsOverlap } from '../scheduling.js';
+
+export const scheduleRouter = Router();
+scheduleRouter.use(requireAuth, requireReady);
+const transaction = async fn => {
+  const client = await pool.connect();
+  try { await client.query('BEGIN'); const value = await fn(client); await client.query('COMMIT'); return value; }
+  catch (error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
+};
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+scheduleRouter.get('/faculty-courses', requireRole('coordinator'), async (_req,res,next) => {
+  try {
+    const [courses,faculty]=await Promise.all([
+      query('SELECT id,code,name,faculty_id,credits FROM courses ORDER BY code'),
+      query("SELECT id,name,email FROM users WHERE role='faculty' AND active=true ORDER BY name")
+    ]);
+    res.json({courses:courses.rows,faculty:faculty.rows});
+  } catch(error) { next(error); }
+});
+
+scheduleRouter.put('/faculty-courses/:courseId', requireRole('coordinator'), async (req,res,next) => {
+  const parsed=z.object({facultyId:z.string().uuid()}).safeParse(req.body);
+  if(!parsed.success) return res.status(400).json({error:'Choose a faculty account.'});
+  try {
+    const course=await transaction(async client=>{
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('faculty-slots:'||$1))",[parsed.data.facultyId]);
+      const faculty=await client.query("SELECT id FROM users WHERE id=$1 AND role='faculty' AND active=true",[parsed.data.facultyId]);
+      if(!faculty.rowCount) throw fail(404,'Faculty account is unavailable.');
+      const exists=await client.query('SELECT id FROM courses WHERE id=$1 FOR UPDATE',[req.params.courseId]);
+      if(!exists.rowCount) throw fail(404,'Course not found.');
+      const clash=await client.query(`SELECT moving_course.code,existing_course.code other_code FROM class_slot_offerings moving
+        JOIN class_slot_offerings existing ON existing.faculty_id=$1 AND existing.active=true AND existing.course_id<>moving.course_id
+        AND existing.weekday=moving.weekday AND existing.slot<moving.slot+moving.span AND existing.slot+existing.span>moving.slot
+        JOIN courses moving_course ON moving_course.id=moving.course_id
+        JOIN courses existing_course ON existing_course.id=existing.course_id
+        WHERE moving.course_id=$2 AND moving.active=true LIMIT 1`,[parsed.data.facultyId,req.params.courseId]);
+      if(clash.rowCount) throw fail(409,`This faculty member is already booked during ${clash.rows[0].code}'s time slot.`);
+      await client.query('INSERT INTO faculty_profiles(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING',[parsed.data.facultyId]);
+      const updated=await client.query('UPDATE courses SET faculty_id=$1 WHERE id=$2 RETURNING id,code,name,faculty_id',[parsed.data.facultyId,req.params.courseId]);
+      await client.query('UPDATE class_slot_offerings SET faculty_id=$1 WHERE course_id=$2',[parsed.data.facultyId,req.params.courseId]);
+      return updated.rows[0];
+    });
+    res.json({course});
+  } catch(error) { res.status(error.status||500).json({error:error.status?error.message:'Could not assign faculty to this course.'}); }
+});
+
+scheduleRouter.get('/availability', requireRole('faculty'), async (req,res,next) => {
+  try {
+    const result = await query(`SELECT o.id,o.course_id,c.code,c.name,c.credits,o.weekday,o.slot,o.span,o.capacity,o.room,o.active,o.is_default,
+      count(ch.student_id)::int enrolled
+      FROM class_slot_offerings o JOIN courses c ON c.id=o.course_id
+      LEFT JOIN student_schedule_choices ch ON ch.offering_id=o.id
+      WHERE o.faculty_id=$1 GROUP BY o.id,c.code,c.name,c.credits ORDER BY c.code,o.weekday,o.slot`,[req.session.user.id]);
+    const courses = await query('SELECT id,code,name,credits FROM courses WHERE faculty_id=$1 ORDER BY code',[req.session.user.id]);
+    res.json({ offerings:result.rows,courses:courses.rows });
+  } catch(error) { next(error); }
+});
+
+scheduleRouter.post('/availability', requireRole('faculty'), async (req,res,next) => {
+  const parsed = z.object({courseId:z.string().uuid(),weekday:z.number().int().min(0).max(5),slot:z.number().int().min(0).max(7),span:z.number().int().min(1).max(4).default(1),capacity:z.number().int().min(1).max(500),room:z.string().trim().max(80).default('TBA')}).refine(value=>value.slot+value.span<=8,{message:'Class time must finish by 16:00.'}).safeParse(req.body);
+  if(!parsed.success) return res.status(400).json({error:'Choose a course, day, time and valid capacity.'});
+  try {
+    const offering = await transaction(async client => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('faculty-slots:'||$1))",[req.session.user.id]);
+      const owner = await client.query('SELECT id FROM courses WHERE id=$1 AND faculty_id=$2',[parsed.data.courseId,req.session.user.id]);
+      if(!owner.rowCount) throw fail(403,'You can publish availability only for your own courses.');
+      const same = await client.query('SELECT id,span FROM class_slot_offerings WHERE course_id=$1 AND weekday=$2 AND slot=$3 FOR UPDATE',[parsed.data.courseId,parsed.data.weekday,parsed.data.slot]);
+      const sameId = same.rows[0]?.id || null;
+      const collision = await client.query(`SELECT c.code,o.weekday,o.slot FROM class_slot_offerings o JOIN courses c ON c.id=o.course_id
+        WHERE o.faculty_id=$1 AND o.active=true AND o.id IS DISTINCT FROM $2 AND o.weekday=$3
+        AND o.slot < $4+$5 AND o.slot+o.span > $4 LIMIT 1`,[req.session.user.id,sameId,parsed.data.weekday,parsed.data.slot,parsed.data.span]);
+      if(collision.rowCount) throw fail(409,`Teacher time conflict: ${collision.rows[0].code} is already scheduled in that time range.`);
+      if(sameId){
+        if(same.rows[0].span!==parsed.data.span){
+          const booked=await client.query('SELECT count(*)::int n FROM student_schedule_choices WHERE offering_id=$1',[sameId]);
+          if(booked.rows[0].n) throw fail(409,'This class slot already has students. Remove their selections before changing its duration.');
+        }
+        const updated=await client.query(`UPDATE class_slot_offerings SET span=$1,capacity=$2,room=$3,active=true
+          WHERE id=$4 AND capacity >= (SELECT count(*) FROM student_schedule_choices WHERE offering_id=$4) RETURNING *`,[parsed.data.span,parsed.data.capacity,parsed.data.room,sameId]);
+        if(!updated.rowCount) throw fail(409,'Capacity cannot be lower than the number of students already in this slot.');
+        return updated.rows[0];
+      }
+      return (await client.query(`INSERT INTO class_slot_offerings(course_id,faculty_id,weekday,slot,span,capacity,room,is_default)
+        VALUES($1,$2,$3,$4,$5,$6,$7,false) RETURNING *`,[parsed.data.courseId,req.session.user.id,parsed.data.weekday,parsed.data.slot,parsed.data.span,parsed.data.capacity,parsed.data.room])).rows[0];
+    });
+    res.status(201).json({offering});
+  } catch(error) { res.status(error.status||500).json({error:error.status?error.message:'Could not save availability.'}); }
+});
+
+scheduleRouter.delete('/availability/:id', requireRole('faculty'), async (req,res,next) => {
+  try {
+    const result=await query(`UPDATE class_slot_offerings SET active=false WHERE id=$1 AND faculty_id=$2
+      AND NOT EXISTS(SELECT 1 FROM student_schedule_choices WHERE offering_id=$1) RETURNING id`,[req.params.id,req.session.user.id]);
+    if(!result.rowCount) return res.status(409).json({error:'This slot is not yours or still has students assigned. Ask students to choose another slot first.'});
+    res.json({ok:true});
+  } catch(error) { next(error); }
+});
+
+scheduleRouter.get('/choices', requireRole('student'), async (req,res,next) => {
+  try {
+    const result=await query(`SELECT c.id course_id,c.code,c.name,c.credits,o.id offering_id,o.weekday,o.slot,o.span,o.capacity,o.room,
+      (SELECT count(*)::int FROM student_schedule_choices all_choices WHERE all_choices.offering_id=o.id) enrolled,
+      (mine.offering_id IS NOT NULL) selected
+      FROM student_enrollments e JOIN courses c ON c.id=e.course_id
+      LEFT JOIN class_slot_offerings o ON o.course_id=c.id AND o.active=true
+      LEFT JOIN student_schedule_choices mine ON mine.student_id=e.student_id AND mine.offering_id=o.id
+      WHERE e.student_id=$1 ORDER BY c.code,o.weekday,o.slot`,[req.session.user.id]);
+    const byCourse=new Map();
+    for(const row of result.rows){
+      if(!byCourse.has(row.course_id)) byCourse.set(row.course_id,{id:row.course_id,code:row.code,name:row.name,credits:row.credits,offerings:[],selectedOfferingIds:[]});
+      const course=byCourse.get(row.course_id);
+      if(row.offering_id){course.offerings.push({id:row.offering_id,weekday:row.weekday,slot:row.slot,span:row.span,capacity:row.capacity,room:row.room,enrolled:row.enrolled,selected:row.selected});if(row.selected)course.selectedOfferingIds.push(row.offering_id)}
+    }
+    res.json({courses:[...byCourse.values()]});
+  } catch(error) { next(error); }
+});
+
+scheduleRouter.put('/choices/:courseId', requireRole('student'), async (req,res,next) => {
+  const parsed=z.object({offeringIds:z.array(z.string().uuid()).min(1).max(12)}).safeParse(req.body);
+  if(!parsed.success||new Set(parsed.data?.offeringIds||[]).size!==parsed.data?.offeringIds?.length) return res.status(400).json({error:'Select unique available class slots for this course.'});
+  try {
+    const saved=await transaction(async client=>{
+      const studentId=req.session.user.id,courseId=req.params.courseId;
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('student-schedule:'||$1))",[studentId]);
+      const enrollment=await client.query(`SELECT c.id,c.code,c.credits FROM student_enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=$1 AND c.id=$2`,[studentId,courseId]);
+      if(!enrollment.rowCount) throw fail(404,'You are not enrolled in this course.');
+      const course=enrollment.rows[0];
+      if(parsed.data.offeringIds.length!==Number(course.credits)) throw fail(400,`Select exactly ${course.credits} weekly class slots for ${course.code}.`);
+      const offerings=await client.query(`SELECT id,weekday,slot,span,capacity FROM class_slot_offerings
+        WHERE course_id=$1 AND faculty_id=(SELECT faculty_id FROM courses WHERE id=$1) AND active=true AND id=ANY($2::uuid[])
+        ORDER BY id FOR UPDATE`,[courseId,parsed.data.offeringIds]);
+      if(offerings.rowCount!==parsed.data.offeringIds.length) throw fail(409,'One or more selected class slots are no longer available. Refresh and try again.');
+      const slots=offerings.rows;
+      for(let i=0;i<slots.length;i++) for(let j=i+1;j<slots.length;j++) if(slotsOverlap(slots[i],slots[j])) throw fail(409,'Your selected slots for this course overlap.');
+      const clashes=await client.query(`SELECT c.code FROM student_schedule_choices ch JOIN class_slot_offerings existing ON existing.id=ch.offering_id
+        JOIN courses c ON c.id=ch.course_id
+        WHERE ch.student_id=$1 AND ch.course_id<>$2 AND EXISTS(SELECT 1 FROM class_slot_offerings selected
+          WHERE selected.id=ANY($3::uuid[]) AND selected.weekday=existing.weekday
+          AND selected.slot<existing.slot+existing.span AND selected.slot+selected.span>existing.slot) LIMIT 1`,[studentId,courseId,parsed.data.offeringIds]);
+      if(clashes.rowCount) throw fail(409,`Student time conflict: this overlaps ${clashes.rows[0].code}.`);
+      const legacy=await client.query(`SELECT c.code FROM student_enrollments e JOIN timetable_entries t ON t.course_id=e.course_id AND t.section_id=e.section_id
+        LEFT JOIN schedule_overrides so ON so.student_id=e.student_id AND so.timetable_entry_id=t.id JOIN courses c ON c.id=e.course_id
+        WHERE e.student_id=$1 AND e.course_id<>$2 AND NOT EXISTS(SELECT 1 FROM student_schedule_choices ch WHERE ch.student_id=e.student_id AND ch.course_id=e.course_id)
+          AND EXISTS(SELECT 1 FROM class_slot_offerings selected WHERE selected.id=ANY($3::uuid[]) AND selected.weekday=COALESCE(so.weekday,t.weekday)
+            AND selected.slot<t.slot+COALESCE(t.span,1) AND selected.slot+selected.span>COALESCE(so.slot,t.slot)) LIMIT 1`,[studentId,courseId,parsed.data.offeringIds]);
+      if(legacy.rowCount) throw fail(409,`Student time conflict: this overlaps ${legacy.rows[0].code}.`);
+      for(const offer of slots){
+        const count=await client.query(`SELECT count(*)::int n FROM student_schedule_choices WHERE offering_id=$1 AND NOT(student_id=$2 AND course_id=$3)`,[offer.id,studentId,courseId]);
+        if(count.rows[0].n>=offer.capacity) throw fail(409,`That slot is full (${offer.capacity} students). Choose another available time.`);
+      }
+      await client.query('DELETE FROM student_schedule_choices WHERE student_id=$1 AND course_id=$2',[studentId,courseId]);
+      for(const offer of slots) await client.query('INSERT INTO student_schedule_choices(student_id,course_id,offering_id) VALUES($1,$2,$3)',[studentId,courseId,offer.id]);
+      return {course:course.code,selected:slots.length};
+    });
+    res.json({ok:true,...saved});
+  } catch(error) { res.status(error.status||500).json({error:error.status?error.message:'Could not save your timetable.'}); }
+});
+
+scheduleRouter.get('/weekly-attendance', requireRole('student'), async (req,res,next) => {
+  try {
+    const result=await query(`SELECT to_char(date_trunc('week',now() AT TIME ZONE 'Asia/Kolkata')::date,'YYYY-MM-DD') AS week_start,
+      c.id course_id,c.code,c.name,c.credits AS required_classes,COALESCE(a.attended_classes,0)::int attended_classes
+      FROM student_enrollments e JOIN courses c ON c.id=e.course_id LEFT JOIN weekly_course_attendance a
+        ON a.student_id=e.student_id AND a.course_id=e.course_id AND a.week_start=date_trunc('week',now() AT TIME ZONE 'Asia/Kolkata')::date
+      WHERE e.student_id=$1 ORDER BY c.code`,[req.session.user.id]);
+    const courses=result.rows,total={required:0,attended:0};
+    for(const course of courses){total.required+=Number(course.required_classes);total.attended+=course.attended_classes}
+    res.json({weekStart:result.rows[0]?.week_start||null,courses,total});
+  } catch(error) { next(error); }
+});
+
+scheduleRouter.get('/weekly-attendance/roster/:courseId', requireRole('faculty'), async (req,res,next) => {
+  try {
+    const result=await query(`SELECT u.id student_id,u.name,u.email,c.id course_id,c.code,c.credits required_classes,
+      COALESCE(a.attended_classes,0)::int attended_classes
+      FROM courses c JOIN student_enrollments e ON e.course_id=c.id JOIN users u ON u.id=e.student_id
+      LEFT JOIN weekly_course_attendance a ON a.student_id=e.student_id AND a.course_id=e.course_id
+        AND a.week_start=date_trunc('week',now() AT TIME ZONE 'Asia/Kolkata')::date
+      WHERE c.id=$1 AND c.faculty_id=$2 ORDER BY u.name`,[req.params.courseId,req.session.user.id]);
+    if(!result.rowCount){const own=await query('SELECT 1 FROM courses WHERE id=$1 AND faculty_id=$2',[req.params.courseId,req.session.user.id]);if(!own.rowCount)return res.status(403).json({error:'You can only take attendance for your courses.'})}
+    res.json({students:result.rows});
+  } catch(error) { next(error); }
+});
+
+scheduleRouter.put('/weekly-attendance/:courseId', requireRole('faculty'), async (req,res,next) => {
+  const parsed=z.object({studentId:z.string().uuid(),attendedClasses:z.number().int().min(0).max(12)}).safeParse(req.body);
+  if(!parsed.success) return res.status(400).json({error:'Enter a valid weekly class attendance count.'});
+  try {
+    const course=await query('SELECT credits FROM courses WHERE id=$1 AND faculty_id=$2',[req.params.courseId,req.session.user.id]);
+    if(!course.rowCount) return res.status(403).json({error:'You can only take attendance for your courses.'});
+    if(parsed.data.attendedClasses>course.rows[0].credits) return res.status(400).json({error:`Attended classes cannot exceed the weekly requirement of ${course.rows[0].credits}.`});
+    const saved=await query(`INSERT INTO weekly_course_attendance(student_id,course_id,week_start,attended_classes,updated_by)
+      SELECT $1,$2,date_trunc('week',now() AT TIME ZONE 'Asia/Kolkata')::date,$3,$4
+      WHERE EXISTS(SELECT 1 FROM student_enrollments WHERE student_id=$1 AND course_id=$2)
+      ON CONFLICT(student_id,course_id,week_start) DO UPDATE SET attended_classes=EXCLUDED.attended_classes,updated_by=EXCLUDED.updated_by,updated_at=now()
+      RETURNING attended_classes`,[parsed.data.studentId,req.params.courseId,parsed.data.attendedClasses,req.session.user.id]);
+    if(!saved.rowCount) return res.status(404).json({error:'Student is not enrolled in this course.'});
+    res.json({ok:true,attendedClasses:saved.rows[0].attended_classes});
+  } catch(error) { next(error); }
+});

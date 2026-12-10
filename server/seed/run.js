@@ -29,6 +29,7 @@ export async function runSeed({ reset = false } = {}) {
     }
     await client.query('INSERT INTO courses(code,name,faculty_id) VALUES ($1,$2,$3),($4,$5,$6) ON CONFLICT(code) DO UPDATE SET faculty_id=EXCLUDED.faculty_id', ['CS401','Data Structures and Algorithms',ids.faculty,'CS402','Database Management Systems',ids.faculty]);
     const courses = await client.query('SELECT id,code FROM courses WHERE code IN ($1,$2)', ['CS401','CS402']);
+    await client.query("UPDATE courses SET credits=CASE code WHEN 'CS401' THEN 4 WHEN 'CS402' THEN 3 ELSE credits END WHERE code IN ('CS401','CS402')");
     for (const course of courses.rows) {
       await client.query('INSERT INTO sections(course_id,name,capacity,enrolled) VALUES($1,$2,$3,$4) ON CONFLICT(course_id,name) DO NOTHING', [course.id,'A',60,1]);
       const section = await client.query('SELECT id FROM sections WHERE course_id=$1 AND name=$2', [course.id,'A']);
@@ -38,6 +39,11 @@ export async function runSeed({ reset = false } = {}) {
       const entry = await client.query('SELECT id FROM timetable_entries WHERE course_id=$1 AND section_id=$2 ORDER BY weekday,slot LIMIT 1',[course.id,section.rows[0].id]);
       await client.query('UPDATE student_enrollments SET timetable_entry_id=$1 WHERE student_id=$2 AND course_id=$3 AND timetable_entry_id IS NULL',[entry.rows[0].id,ids.student,course.id]);
     }
+    // Published demo slots make each course's credit-based weekly class target schedulable.
+    await client.query(`INSERT INTO class_slot_offerings(course_id,faculty_id,weekday,slot,span,capacity,room,is_default)
+      SELECT c.id,$1,v.weekday,v.slot,1,60,v.room,true FROM courses c
+      JOIN (VALUES ('CS401',4,1,'B-204'),('CS401',5,1,'B-204'),('CS402',0,3,'C-108')) v(code,weekday,slot,room) ON v.code=c.code
+      ON CONFLICT(course_id,weekday,slot) DO UPDATE SET is_default=true,active=true,capacity=EXCLUDED.capacity,room=EXCLUDED.room`,[ids.faculty]);
     if (reset) {
       await client.query("DELETE FROM deadlines WHERE seed_key LIKE 'demo:%' OR (created_by=$1 AND batch='CSE-F' AND title='Demo assessment' AND seed_key IS NULL)", [ids.faculty]);
       await client.query('DELETE FROM swap_requests WHERE student_id=$1', [ids.student]);

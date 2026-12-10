@@ -48,7 +48,9 @@ Free services can sleep while idle. The first visit after sleep may take around 
 
 ## Feature map
 
-- Weekly planner: current week’s class schedule, deadlines, personal tasks and daily load score. Auto-balance proposes and saves moves only for personal tasks.
+- Weekly planner: a six-day calendar grid with teacher-published recurring availability, room and seat counts, assignment deadlines, and personal tasks. Teachers publish course time options independently of sections; students select exactly the number of weekly meetings set by course credits. The API checks student and teacher overlaps and serializes seat checks so the final seat cannot be double-booked. Auto-balance proposes and saves moves only for personal tasks.
+- Weekly class completion: each course’s credit count is the student’s weekly class target. Faculty record attended meetings for their own enrolled students, and the student dashboard shows per-course and total completion. Assignment deadlines remain a separate planner component.
+- Faculty can publish, update and remove their course availability from **Weekly schedule**. Coordinators provision faculty accounts and assign courses from **Accounts** before a teacher can publish times.
 - Slot swaps: student requests are checked for occupied slots, consecutive-class limits, lead time, monthly quota and attendance. Only the assigned course faculty may decide. An approval writes a student-specific schedule override and notification.
 - Free periods: seat booking serializes on the period row, adds later requests to a FIFO waitlist, and promotes the next person after cancellation.
 - Faculty deadline scheduler: faculty can manage deadlines only for assigned courses. Major-deadline limits are locked per batch/day to prevent concurrent clashes; blocked dates return up to three lower-load alternatives.

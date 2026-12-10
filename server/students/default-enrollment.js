@@ -12,4 +12,14 @@ export async function enrollStudentInCampusSchedule(client, { userId, batch = 'C
     WHERE s.name='A'
     ON CONFLICT(student_id,course_id) DO NOTHING
   `, [userId]);
+  // Seed a complete default timetable for accounts while preserving all
+  // subsequently published teacher availability as student-selectable options.
+  await client.query(`
+    INSERT INTO student_schedule_choices(student_id,course_id,offering_id)
+    SELECT e.student_id,e.course_id,o.id
+    FROM student_enrollments e
+    JOIN class_slot_offerings o ON o.course_id=e.course_id AND o.is_default=true AND o.active=true
+    WHERE e.student_id=$1
+    ON CONFLICT(student_id,offering_id) DO NOTHING
+  `, [userId]);
 }
