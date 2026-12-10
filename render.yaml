@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: flexitime
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    preDeployCommand: npm run migrate && npm run seed
+    startCommand: node server/index.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: flexitime-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DEMO_MODE
+        value: "true"
+      - key: SEED_STUDENT_PASSWORD
+        sync: false
+      - key: SEED_FACULTY_PASSWORD
+        sync: false
+      - key: SEED_COORDINATOR_PASSWORD
+        sync: false
+      - key: TZ
+        value: Asia/Kolkata
+databases:
+  - name: flexitime-db
+    plan: free
+    databaseName: flexitime
+    user: flexitime

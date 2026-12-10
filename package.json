@@ -1,0 +1,30 @@
+{
+  "name": "flexitime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "preview": "node preview-server.mjs",
+    "migrate": "node server/migrate.js",
+    "seed": "node server/seed/run.js",
+    "seed:reset": "node server/seed/run.js --reset",
+    "test": "node --test tests/*.test.mjs",
+    "lint": "node --check server/index.js && node --check server/app.js"
+  },
+  "dependencies": {
+    "argon2": "^0.41.1",
+    "compression": "^1.7.4",
+    "connect-pg-simple": "^10.0.0",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "express-session": "^1.18.1",
+    "helmet": "^8.0.0",
+    "pg": "^8.13.1",
+    "pino": "^9.6.0",
+    "pino-http": "^10.4.0",
+    "zod": "^3.24.1"
+  }
+}
