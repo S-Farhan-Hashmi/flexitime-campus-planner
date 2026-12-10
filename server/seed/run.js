@@ -37,10 +37,13 @@ try {
     await client.query('DELETE FROM deadlines WHERE batch=$1', ['CSE-F']);
     const weeks = await client.query("SELECT date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata')::date AS monday");
     const monday = weeks.rows[0].monday;
+    const mondayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(monday);
     const dbms = courses.rows.find(c => c.code === 'CS402');
     for (const offset of [3,3,3,1]) {
       const major = offset !== 1;
-      await client.query('INSERT INTO deadlines(course_id,batch,title,type,weight,due_at,created_by) VALUES($1,$2,$3,$4,$5,$6::date::timestamp AT TIME ZONE \'Asia/Kolkata\',$7)', [dbms.id,'CSE-F',major ? 'Demo assessment' : 'Weekly quiz',major ? 'assessment' : 'quiz',major ? 'major' : 'minor',new Date(new Date(monday).getTime()+offset*86400000).toISOString().slice(0,10),ids.faculty]);
+      const dueDate = new Date(`${mondayKey}T00:00:00Z`);
+      dueDate.setUTCDate(dueDate.getUTCDate() + offset);
+      await client.query('INSERT INTO deadlines(course_id,batch,title,type,weight,due_at,created_by) VALUES($1,$2,$3,$4,$5,$6::date::timestamp AT TIME ZONE \'Asia/Kolkata\',$7)', [dbms.id,'CSE-F',major ? 'Demo assessment' : 'Weekly quiz',major ? 'assessment' : 'quiz',major ? 'major' : 'minor',dueDate.toISOString().slice(0,10),ids.faculty]);
     }
     await client.query('INSERT INTO attendance_records(student_id,course_id,held,present) VALUES($1,$2,24,18) ON CONFLICT(student_id,course_id) DO UPDATE SET held=24,present=18', [ids.student,dbms.id]);
   }
