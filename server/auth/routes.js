@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { pool, query } from '../db.js';
 import { requireAuth, requireCsrf } from './middleware.js';
 import { isStrongPassword,validateLoginInput } from './policy.js';
+import { enrollStudentInCampusSchedule } from '../students/default-enrollment.js';
 
 export const authRouter = Router();
 const passwordSchema = z.string().refine(isStrongPassword, 'Use 12+ characters with upper and lower case letters and a number.');
@@ -56,7 +57,7 @@ authRouter.post('/signup', signupLimit, requireCsrf, async (req, res, next) => {
       const made=await client.query("INSERT INTO users(role,email,password_hash,name) VALUES('student',$1,$2,$3) RETURNING id,role,email,name",[email,hash,name]);
       user=made.rows[0];
       const usn=`STU-${user.id.slice(0,12).toUpperCase()}`;
-      await client.query('INSERT INTO student_profiles(user_id,usn,batch,semester) VALUES($1,$2,$3,1)',[user.id,usn,'CSE-F']);
+      await enrollStudentInCampusSchedule(client,{userId:user.id,batch:'CSE-F',semester:1,usn});
       await client.query('COMMIT');
     } catch(error) { await client.query('ROLLBACK'); if(error.code==='23505') return res.status(409).json({error:'An account with this email already exists.'}); throw error; }
     finally { client.release(); }
@@ -93,11 +94,13 @@ authRouter.post('/demo-login', requireCsrf, async (req, res, next) => {
 
 authRouter.post('/password', requireAuth, requireCsrf, async (req, res, next) => {
   try {
-    const parsed = z.object({ currentPassword: z.string().min(1).max(200), newPassword: passwordSchema }).safeParse(req.body);
+    const parsed = z.object({ currentPassword: z.string().max(200).default(''), newPassword: passwordSchema }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password.' });
     const result = await query('SELECT password_hash FROM users WHERE id=$1', [req.session.user.id]);
-    const valid = await argon2.verify(result.rows[0].password_hash, parsed.data.currentPassword).catch(() => false);
-    if (!valid) return res.status(400).json({ error: 'Current password is incorrect.' });
+    if (!req.session.user.forcePasswordChange) {
+      const valid = await argon2.verify(result.rows[0].password_hash, parsed.data.currentPassword).catch(() => false);
+      if (!valid) return res.status(400).json({ error: 'Current password is incorrect.' });
+    }
     const passwordHash = await argon2.hash(parsed.data.newPassword, { type: argon2.argon2id });
     await query('UPDATE users SET password_hash=$1, force_password_change=false WHERE id=$2', [passwordHash,req.session.user.id]);
     req.session.user.forcePasswordChange=false;
