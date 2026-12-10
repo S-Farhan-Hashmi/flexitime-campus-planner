@@ -4,8 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm ci
-    preDeployCommand: npm run migrate && npm run seed
-    startCommand: node server/index.js
+    startCommand: npm run migrate && npm run seed && node server/index.js
     healthCheckPath: /healthz
     envVars:
       - key: NODE_ENV
@@ -19,11 +18,11 @@ services:
       - key: DEMO_MODE
         value: "true"
       - key: SEED_STUDENT_PASSWORD
-        sync: false
+        generateValue: true
       - key: SEED_FACULTY_PASSWORD
-        sync: false
+        generateValue: true
       - key: SEED_COORDINATOR_PASSWORD
-        sync: false
+        generateValue: true
       - key: TZ
         value: Asia/Kolkata
 databases:
