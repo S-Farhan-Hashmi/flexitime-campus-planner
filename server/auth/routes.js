@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import rateLimit from 'express-rate-limit';
 import argon2 from 'argon2';
 import { z } from 'zod';
 import { query } from '../db.js';
@@ -9,7 +9,6 @@ import { requireAuth, requireCsrf } from './middleware.js';
 export const authRouter = Router();
 const loginSchema = z.object({ email: z.string().email().max(254), password: z.string().min(1).max(200) });
 const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false,
-  keyGenerator: req => `${ipKeyGenerator(req.ip)}:${String(req.body?.email || '').toLowerCase().slice(0, 254)}`,
   message: { error: 'Too many sign-in attempts. Try again in 15 minutes.' } });
 
 authRouter.get('/csrf', (req, res) => {
