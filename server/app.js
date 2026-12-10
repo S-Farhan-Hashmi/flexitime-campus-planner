@@ -32,6 +32,6 @@ app.use('/api/workspace/swaps', swapDecisionRouter);
 app.use('/api/workspace', workspaceRouter);
 app.use('/api/planner', plannerRouter);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
-app.use(express.static('public', { index: false, dotfiles: 'deny', maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0 }));
+app.use(express.static('public', { index: false, dotfiles: 'deny', maxAge: 0 }));
 app.get('*', (_req, res) => res.sendFile('index.html', { root: 'public' }));
 app.use((error, req, res, _next) => { req.log?.error({ err: error }, 'request failed'); res.status(500).json({ error: 'Something went wrong. Please try again.' }); });
