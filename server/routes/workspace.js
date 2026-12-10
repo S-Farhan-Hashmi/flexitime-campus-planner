@@ -16,6 +16,14 @@ const errorMessage = e => e?.code==='23505'?'That item already exists.':e?.code=
 
 workspaceRouter.get('/week',async(req,res,next)=>{try{
   const user=req.session.user;
+  // Accounts that existed before default enrollment was introduced may have a
+  // profile but no courses. Backfill their published batch schedule once.
+  if(user.role==='student'){
+    const profile=await query('SELECT batch,semester,usn FROM student_profiles WHERE user_id=$1',[user.id]);
+    const missing=await query(`SELECT 1 FROM courses c JOIN sections s ON s.course_id=c.id AND s.name='A'
+      WHERE NOT EXISTS(SELECT 1 FROM student_enrollments e WHERE e.student_id=$1 AND e.course_id=c.id) LIMIT 1`,[user.id]);
+    if(!profile.rowCount||missing.rowCount)await enrollStudentInCampusSchedule(pool,{userId:user.id,batch:profile.rows[0]?.batch||'CSE-F',semester:profile.rows[0]?.semester||1,usn:profile.rows[0]?.usn});
+  }
   const profile=await query('SELECT batch FROM student_profiles WHERE user_id=$1',[user.id]);
   const batch=profile.rows[0]?.batch||'CSE-F';
   const monday=(await query("SELECT to_char(date_trunc('week',now() AT TIME ZONE 'Asia/Kolkata')::date,'YYYY-MM-DD') AS d")).rows[0].d;
@@ -28,7 +36,7 @@ workspaceRouter.get('/week',async(req,res,next)=>{try{
     query('SELECT max_major_per_day AS max_major_per_day,min_attendance FROM rules WHERE id=true')
   ]);
   const dueByDay=Array.from({length:6},(_,d)=>{const date=new Date(`${monday}T00:00:00Z`);date.setUTCDate(date.getUTCDate()+d);return deadlines.rows.filter(x=>x.due_date===date.toISOString().slice(0,10))});
-  const dailyLoad=weekdays.map(day=>{const classLoad=classes.rows.filter(x=>x.weekday===day).reduce((n,x)=>n+5*x.span,0);const dueLoad=dueByDay[day].reduce((n,x)=>n+(x.weight==='major'?23:8),0);const taskLoad=tasks.rows.filter(t=>t.weekday===day).length*5;return {weekday:day,score:Math.min(100,classLoad+dueLoad+taskLoad),classes:classes.rows.filter(x=>x.weekday===day),deadlines:dueByDay[day],tasks:tasks.rows.filter(t=>t.weekday===day)}});
+  const dailyLoad=weekdays.map(day=>{const dayClasses=classes.rows.filter(x=>x.weekday===day);const classLoad=dayClasses.reduce((n,x)=>n+5*x.span,0);const dueLoad=dueByDay[day].reduce((n,x)=>n+(x.weight==='major'?23:8),0);const taskLoad=tasks.rows.filter(t=>t.weekday===day).length*5;const dailyStudyBaseline=5;return {weekday:day,score:Math.min(100,dailyStudyBaseline+classLoad+dueLoad+taskLoad),classes:dayClasses,deadlines:dueByDay[day],tasks:tasks.rows.filter(t=>t.weekday===day)}});
   res.json({weekStart:monday,batch,classes:classes.rows,deadlines:deadlines.rows,tasks:tasks.rows,dailyLoad,rules:rules.rows[0]});
 }catch(e){next(e)}});
 
