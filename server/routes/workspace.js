@@ -17,7 +17,7 @@ workspaceRouter.get('/week',async(req,res,next)=>{try{
   const user=req.session.user;
   const profile=await query('SELECT batch FROM student_profiles WHERE user_id=$1',[user.id]);
   const batch=profile.rows[0]?.batch||'CSE-F';
-  const monday=(await query("SELECT date_trunc('week',now() AT TIME ZONE 'Asia/Kolkata')::date AS d")).rows[0].d;
+  const monday=(await query("SELECT to_char(date_trunc('week',now() AT TIME ZONE 'Asia/Kolkata')::date,'YYYY-MM-DD') AS d")).rows[0].d;
   const deadlineSql=user.role==='student'?"SELECT d.id,d.title,d.type,d.weight,d.due_at,to_char(d.due_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') due_date,c.code course_code FROM deadlines d JOIN courses c ON c.id=d.course_id WHERE d.batch=$1 AND d.due_at >= ($2::date AT TIME ZONE 'Asia/Kolkata') AND d.due_at < (($2::date+6) AT TIME ZONE 'Asia/Kolkata') ORDER BY d.due_at":user.role==='faculty'?"SELECT d.id,d.title,d.type,d.weight,d.due_at,to_char(d.due_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') due_date,c.code course_code FROM deadlines d JOIN courses c ON c.id=d.course_id WHERE c.faculty_id=$1 AND d.due_at >= ($2::date AT TIME ZONE 'Asia/Kolkata') AND d.due_at < (($2::date+6) AT TIME ZONE 'Asia/Kolkata') ORDER BY d.due_at":"SELECT d.id,d.title,d.type,d.weight,d.due_at,to_char(d.due_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') due_date,c.code course_code FROM deadlines d JOIN courses c ON c.id=d.course_id WHERE d.batch=$1 AND d.due_at >= ($2::date AT TIME ZONE 'Asia/Kolkata') AND d.due_at < (($2::date+6) AT TIME ZONE 'Asia/Kolkata') ORDER BY d.due_at";
   const deadlineParams=user.role==='faculty'?[user.id,monday]:[batch,monday];
   const [deadlines,classes,tasks,rules]=await Promise.all([
