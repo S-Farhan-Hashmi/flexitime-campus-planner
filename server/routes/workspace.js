@@ -43,6 +43,7 @@ workspaceRouter.get('/week',async(req,res,next)=>{try{
       FROM student_enrollments e JOIN timetable_entries te ON te.course_id=e.course_id AND te.section_id=e.section_id
       JOIN courses c ON c.id=e.course_id LEFT JOIN schedule_overrides so ON so.student_id=e.student_id AND so.timetable_entry_id=te.id
       WHERE e.student_id=$1 AND NOT EXISTS(SELECT 1 FROM student_schedule_choices ch WHERE ch.student_id=e.student_id AND ch.course_id=e.course_id)
+        AND NOT EXISTS(SELECT 1 FROM class_slot_offerings o WHERE o.course_id=e.course_id)
       ORDER BY weekday,slot`,[user.id]):user.role==='faculty'?query('SELECT o.id,o.course_id,c.code,c.name,o.weekday,o.slot,o.span,o.room FROM class_slot_offerings o JOIN courses c ON c.id=o.course_id WHERE o.faculty_id=$1 AND o.active=true ORDER BY o.weekday,o.slot',[user.id]):query('SELECT o.id,o.course_id,c.code,c.name,o.weekday,o.slot,o.span,o.room FROM class_slot_offerings o JOIN courses c ON c.id=o.course_id WHERE o.active=true ORDER BY o.weekday,o.slot'),
     user.role==='student'?query('SELECT id,title,weekday,slot,due_at FROM personal_tasks WHERE student_id=$1 ORDER BY due_at NULLS LAST',[user.id]):Promise.resolve({rows:[]}),
     query('SELECT max_major_per_day AS max_major_per_day,min_attendance FROM rules WHERE id=true')

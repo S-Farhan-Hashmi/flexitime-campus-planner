@@ -78,9 +78,10 @@ authRouter.get('/me', (req, res) => {
 authRouter.post('/demo-login', requireCsrf, async (req, res, next) => {
   try {
     if (process.env.DEMO_MODE !== 'true') return res.status(404).json({ error: 'Not found.' });
-    const parsed = z.object({ role: z.enum(['student', 'faculty', 'coordinator']) }).safeParse(req.body);
+    const parsed = z.object({ role: z.enum(['student', 'faculty', 'faculty1', 'faculty2', 'coordinator']) }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Choose a valid demo role.' });
-    const configuredEmail = `demo.${parsed.data.role}@flexitime.demo`;
+    const role = parsed.data.role === 'faculty' ? 'faculty1' : parsed.data.role;
+    const configuredEmail = `demo.${role}@flexitime.demo`;
     const found = await query('SELECT id, role, email, name, force_password_change FROM users WHERE email = $1 AND active = true', [configuredEmail]);
     if (!found.rowCount) return res.status(503).json({ error: 'Demo accounts are not seeded.' });
     await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));

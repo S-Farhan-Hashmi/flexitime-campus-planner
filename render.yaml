@@ -21,6 +21,8 @@ services:
         generateValue: true
       - key: SEED_FACULTY_PASSWORD
         generateValue: true
+      - key: SEED_FACULTY2_PASSWORD
+        generateValue: true
       - key: SEED_COORDINATOR_PASSWORD
         generateValue: true
       - key: TZ
