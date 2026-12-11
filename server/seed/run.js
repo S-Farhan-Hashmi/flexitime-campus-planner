@@ -4,10 +4,10 @@ import { pathToFileURL } from 'node:url';
 import { pool } from '../db.js';
 
 const accounts = [
-  ['student', 'demo.student@flexitime.demo', 'Demo Student', 'SEED_STUDENT_PASSWORD', '1RV24CS042'],
-  ['faculty1', 'demo.faculty1@flexitime.demo', 'Demo Faculty 1', 'SEED_FACULTY_PASSWORD', null],
-  ['faculty2', 'demo.faculty2@flexitime.demo', 'Demo Faculty 2', 'SEED_FACULTY2_PASSWORD', null],
-  ['coordinator', 'demo.coordinator@flexitime.demo', 'Demo Coordinator', 'SEED_COORDINATOR_PASSWORD', null],
+  ['student', 'student', 'demo.student@flexitime.demo', 'Demo Student', 'SEED_STUDENT_PASSWORD', '1RV24CS042'],
+  ['faculty1', 'faculty', 'demo.faculty1@flexitime.demo', 'Demo Faculty 1', 'SEED_FACULTY_PASSWORD', null],
+  ['faculty2', 'faculty', 'demo.faculty2@flexitime.demo', 'Demo Faculty 2', 'SEED_FACULTY2_PASSWORD', null],
+  ['coordinator', 'coordinator', 'demo.coordinator@flexitime.demo', 'Demo Coordinator', 'SEED_COORDINATOR_PASSWORD', null],
 ];
 
 export async function runSeed({ reset = false } = {}) {
@@ -18,7 +18,7 @@ export async function runSeed({ reset = false } = {}) {
       WHERE email='demo.faculty@flexitime.demo'
         AND NOT EXISTS(SELECT 1 FROM users WHERE email='demo.faculty1@flexitime.demo')`);
     const ids = {};
-    for (const [role,email,name,passwordKey,usn] of accounts) {
+    for (const [key,role,email,name,passwordKey,usn] of accounts) {
       const existing = await client.query('SELECT id FROM users WHERE email=$1', [email]);
       let id = existing.rows[0]?.id;
       if (!id) {
@@ -27,9 +27,9 @@ export async function runSeed({ reset = false } = {}) {
         const hash = await argon2.hash(password, { type: argon2.argon2id });
         id = (await client.query('INSERT INTO users(role,email,password_hash,name) VALUES($1,$2,$3,$4) RETURNING id', [role,email,hash,name])).rows[0].id;
       }
-      ids[role] = id;
+      ids[key] = id;
       if (usn) await client.query('INSERT INTO student_profiles(user_id,usn,batch,semester) VALUES($1,$2,$3,$4) ON CONFLICT(user_id) DO NOTHING', [id,usn,'CSE-F',4]);
-      if (role === 'faculty1' || role === 'faculty2') await client.query('INSERT INTO faculty_profiles(user_id) VALUES($1) ON CONFLICT DO NOTHING', [id]);
+      if (key === 'faculty1' || key === 'faculty2') await client.query('INSERT INTO faculty_profiles(user_id) VALUES($1) ON CONFLICT DO NOTHING', [id]);
     }
     await client.query('INSERT INTO courses(code,name,faculty_id) VALUES ($1,$2,$3),($4,$5,$6) ON CONFLICT(code) DO UPDATE SET faculty_id=EXCLUDED.faculty_id', ['CS401','Data Structures and Algorithms',ids.faculty1,'CS402','Database Management Systems',ids.faculty2]);
     // Transfer legacy and custom demo-course availability along with ownership.
