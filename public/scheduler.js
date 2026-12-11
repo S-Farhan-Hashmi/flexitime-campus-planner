@@ -23,7 +23,14 @@ export function renderWeeklyCalendar(data,{faculty=false}={}){
 }
 
 export function renderSlotChoiceCards(courses){
-  return courses.map(course=>`<article class="slot-choice-course" data-course-card="${course.id}"><div class="slot-choice-head"><div><b>${esc(course.code)} · ${esc(course.name)}</b><small>${course.credits} weekly class slots required · <span data-choice-count="${course.id}">${course.selectedOfferingIds.length}</span> selected</small></div><button type="button" class="btn primary" data-action="save-schedule-choice" data-course="${course.id}">Save slots</button></div><div class="slot-option-grid">${course.offerings.length?course.offerings.map(item=>{const full=Number(item.enrolled)>=Number(item.capacity);return `<label class="slot-option ${item.selected?'selected':''} ${full&&!item.selected?'full':''}"><input type="checkbox" data-slot-choice data-course="${course.id}" value="${item.id}" ${item.selected?'checked':''} ${full&&!item.selected?'disabled':''}><span><b>${dayName(item.weekday)} · ${clock(item.slot)}–${clock(Number(item.slot)+Number(item.span))}</b><small>${esc(item.room||'Room TBA')} · ${item.enrolled}/${item.capacity} seats${full&&!item.selected?' · Full':''}</small></span></label>`}).join(''):'<p class="empty">Your teacher has not published class times for this course yet.</p>'}</div></article>`).join('');
+  return courses.map(course=>{
+    const groups=Array.from({length:Number(course.credits)},(_,index)=>index+1).map(meeting=>{
+      const offerings=course.offerings.filter(item=>Number(item.meetingNumber)===meeting);
+      const options=offerings.map(item=>{const full=Number(item.enrolled)>=Number(item.capacity);return `<label class="slot-option ${item.selected?'selected':''} ${full&&!item.selected?'full':''}"><input type="radio" name="meeting-${course.id}-${meeting}" data-slot-choice data-course="${course.id}" value="${item.id}" ${item.selected?'checked':''} ${full&&!item.selected?'disabled':''}><span><b>${dayName(item.weekday)} · ${clock(item.slot)}–${clock(Number(item.slot)+Number(item.span))}</b><small>${esc(item.room||'Room TBA')} · ${item.enrolled}/${item.capacity} seats${full&&!item.selected?' · Full':''}</small></span></label>`}).join('');
+      return `<section class="meeting-choice"><h3>Class ${meeting} of ${course.credits}</h3><div class="slot-option-grid">${options||'<p class="empty">Your teacher has not published a time for this class meeting yet.</p>'}</div></section>`;
+    }).join('');
+    return `<article class="slot-choice-course" data-course-card="${course.id}"><div class="slot-choice-head"><div><b>${esc(course.code)} · ${esc(course.name)}</b><small>${course.credits} weekly classes required · <span data-choice-count="${course.id}">${course.selectedOfferingIds.length}</span> selected</small></div><button type="button" class="btn primary" data-action="save-schedule-choice" data-course="${course.id}">Save timetable</button></div><div class="meeting-choice-list">${groups}</div></article>`;
+  }).join('');
 }
 
 export function renderWeeklyAttendance(data){

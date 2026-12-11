@@ -2,11 +2,17 @@ import argon2 from 'argon2';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pool } from '../db.js';
+import { enrollStudentInCampusSchedule } from '../students/default-enrollment.js';
 
 const accounts = [
   ['student', 'student', 'demo.student@flexitime.demo', 'Demo Student', 'SEED_STUDENT_PASSWORD', '1RV24CS042'],
-  ['faculty1', 'faculty', 'demo.faculty1@flexitime.demo', 'Demo Faculty 1', 'SEED_FACULTY_PASSWORD', null],
-  ['faculty2', 'faculty', 'demo.faculty2@flexitime.demo', 'Demo Faculty 2', 'SEED_FACULTY2_PASSWORD', null],
+  ['faculty1', 'faculty', 'demo.faculty1@flexitime.demo', 'Demo Faculty · Maths', 'SEED_FACULTY_PASSWORD', null],
+  ['faculty2', 'faculty', 'demo.faculty2@flexitime.demo', 'Demo Faculty · DSA', 'SEED_FACULTY2_PASSWORD', null],
+  ['faculty3', 'faculty', 'demo.faculty3@flexitime.demo', 'Demo Faculty · ADLD', 'SEED_FACULTY3_PASSWORD', null],
+  ['faculty4', 'faculty', 'demo.faculty4@flexitime.demo', 'Demo Faculty · OS', 'SEED_FACULTY4_PASSWORD', null],
+  ['faculty5', 'faculty', 'demo.faculty5@flexitime.demo', 'Demo Faculty · Quantum', 'SEED_FACULTY5_PASSWORD', null],
+  ['faculty6', 'faculty', 'demo.faculty6@flexitime.demo', 'Demo Faculty · Electives', 'SEED_FACULTY6_PASSWORD', null],
+  ['faculty7', 'faculty', 'demo.faculty7@flexitime.demo', 'Demo Faculty · DTL', 'SEED_FACULTY7_PASSWORD', null],
   ['coordinator', 'coordinator', 'demo.coordinator@flexitime.demo', 'Demo Coordinator', 'SEED_COORDINATOR_PASSWORD', null],
 ];
 
@@ -28,38 +34,58 @@ export async function runSeed({ reset = false } = {}) {
         id = (await client.query('INSERT INTO users(role,email,password_hash,name) VALUES($1,$2,$3,$4) RETURNING id', [role,email,hash,name])).rows[0].id;
       }
       ids[key] = id;
+      await client.query('UPDATE users SET role=$2,name=$3 WHERE id=$1',[id,role,name]);
       if (usn) await client.query('INSERT INTO student_profiles(user_id,usn,batch,semester) VALUES($1,$2,$3,$4) ON CONFLICT(user_id) DO NOTHING', [id,usn,'CSE-F',4]);
-      if (key === 'faculty1' || key === 'faculty2') await client.query('INSERT INTO faculty_profiles(user_id) VALUES($1) ON CONFLICT DO NOTHING', [id]);
+      if (key.startsWith('faculty')) await client.query('INSERT INTO faculty_profiles(user_id) VALUES($1) ON CONFLICT DO NOTHING', [id]);
     }
-    await client.query('INSERT INTO courses(code,name,faculty_id) VALUES ($1,$2,$3),($4,$5,$6) ON CONFLICT(code) DO UPDATE SET faculty_id=EXCLUDED.faculty_id', ['CS401','Data Structures and Algorithms',ids.faculty1,'CS402','Database Management Systems',ids.faculty2]);
-    // Transfer legacy and custom demo-course availability along with ownership.
+    const demoFaculty=Array.from({length:7},(_,index)=>ids[`faculty${index+1}`]);
+    await client.query(`UPDATE courses SET faculty_id=CASE code
+      WHEN 'MATH' THEN $1 WHEN 'DSA' THEN $2 WHEN 'ADLD' THEN $3
+      WHEN 'OS' THEN $4 WHEN 'QUANTUM' THEN $5 WHEN 'ELECTIVES' THEN $6 WHEN 'DTL' THEN $7 END
+      WHERE faculty_id IS NULL OR faculty_id=ANY($8::uuid[])`,[...demoFaculty,demoFaculty]);
     await client.query(`UPDATE class_slot_offerings o SET faculty_id=c.faculty_id
-      FROM courses c WHERE c.id=o.course_id AND c.code IN ('CS401','CS402')`);
-    const courses = await client.query('SELECT id,code FROM courses WHERE code IN ($1,$2)', ['CS401','CS402']);
-    await client.query("UPDATE courses SET credits=CASE code WHEN 'CS401' THEN 4 WHEN 'CS402' THEN 3 ELSE credits END WHERE code IN ('CS401','CS402')");
-    for (const course of courses.rows) {
-      await client.query('INSERT INTO sections(course_id,name,capacity,enrolled) VALUES($1,$2,$3,$4) ON CONFLICT(course_id,name) DO NOTHING', [course.id,'A',60,1]);
-      const section = await client.query('SELECT id FROM sections WHERE course_id=$1 AND name=$2', [course.id,'A']);
-      await client.query('INSERT INTO student_enrollments(student_id,course_id,section_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [ids.student,course.id,section.rows[0].id]);
-      const days = course.code === 'CS401' ? [0,2] : [1,3];
-      for (const day of days) await client.query('INSERT INTO timetable_entries(course_id,section_id,weekday,slot,span,room) VALUES($1,$2,$3,$4,1,$5) ON CONFLICT(section_id,weekday,slot) DO NOTHING',[course.id,section.rows[0].id,day,course.code==='CS401'?1:3,course.code==='CS401'?'B-204':'C-108']);
-      const entry = await client.query('SELECT id FROM timetable_entries WHERE course_id=$1 AND section_id=$2 ORDER BY weekday,slot LIMIT 1',[course.id,section.rows[0].id]);
-      await client.query('UPDATE student_enrollments SET timetable_entry_id=$1 WHERE student_id=$2 AND course_id=$3 AND timetable_entry_id IS NULL',[entry.rows[0].id,ids.student,course.id]);
+      FROM courses c WHERE c.id=o.course_id AND c.faculty_id IS NOT NULL`);
+    const courses=(await client.query(`SELECT id,code,name,credits,faculty_id FROM courses
+      ORDER BY array_position(ARRAY['MATH','DSA','ADLD','OS','QUANTUM','ELECTIVES','DTL']::text[],code)`)).rows;
+    for(const course of courses){
+      await client.query('INSERT INTO sections(course_id,name,capacity,enrolled) VALUES($1,\'A\',500,0) ON CONFLICT(course_id,name) DO NOTHING',[course.id]);
     }
-    // Published demo slots make each course's credit-based weekly class target schedulable.
-    await client.query(`INSERT INTO class_slot_offerings(course_id,faculty_id,weekday,slot,span,capacity,room,is_default)
-      SELECT c.id,c.faculty_id,v.weekday,v.slot,1,60,v.room,true FROM courses c
-      JOIN (VALUES ('CS401',4,1,'B-204'),('CS401',5,1,'B-204'),('CS402',0,3,'C-108')) v(code,weekday,slot,room) ON v.code=c.code
-      ON CONFLICT(course_id,weekday,slot) DO UPDATE SET faculty_id=EXCLUDED.faculty_id,is_default=true,capacity=EXCLUDED.capacity,room=EXCLUDED.room`);
+    const sessions=[];
+    const occupied=new Set();
+    const courseOrder=new Map(courses.map((course,index)=>[course.code,index]));
+    for(const course of courses){
+      for(let meeting=1;meeting<=Number(course.credits);meeting++){
+        const weekday=meeting-1,slot=courseOrder.get(course.code),key=`${weekday}:${slot}`;
+        occupied.add(key);sessions.push({course,meeting,weekday,slot,isDefault:true});
+      }
+    }
+    const alternatives=[];
+    for(let weekday=0;weekday<6;weekday++)for(let slot=0;slot<8;slot++)if(!occupied.has(`${weekday}:${slot}`))alternatives.push({weekday,slot});
+    for(const meeting of sessions){
+      const alternative=alternatives.shift();
+      if(!alternative)throw new Error('Not enough weekly timetable cells to seed a swap option per class.');
+      const room=meeting.course.code==='DTL'?'Lab 1':'Room '+String.fromCharCode(65+courseOrder.get(meeting.course.code))+'-204';
+      for(const option of [meeting,{...alternative,course:meeting.course,meeting:meeting.meeting,isDefault:false}]){
+        await client.query(`INSERT INTO class_slot_offerings(course_id,faculty_id,meeting_number,weekday,slot,span,capacity,room,is_default)
+          VALUES($1,$2,$3,$4,$5,1,500,$6,$7)
+          ON CONFLICT(course_id,weekday,slot) DO NOTHING`,
+        [meeting.course.id,meeting.course.faculty_id,meeting.meeting,option.weekday,option.slot,room,option.isDefault]);
+      }
+    }
+    const students=await client.query("SELECT u.id,sp.batch,sp.semester,sp.usn FROM users u LEFT JOIN student_profiles sp ON sp.user_id=u.id WHERE u.role='student'");
+    for(const student of students.rows){
+      await enrollStudentInCampusSchedule(client,{userId:student.id,batch:student.batch||'CSE-F',semester:student.semester||1,usn:student.usn});
+    }
     if (reset) {
       await client.query("DELETE FROM deadlines WHERE seed_key LIKE 'demo:%' OR (created_by=$1 AND batch='CSE-F' AND title='Demo assessment' AND seed_key IS NULL)", [ids.faculty1]);
       await client.query('DELETE FROM swap_requests WHERE student_id=$1', [ids.student]);
+      await client.query('DELETE FROM student_slot_swap_requests WHERE student_id=$1', [ids.student]);
       await client.query('DELETE FROM schedule_overrides WHERE student_id=$1', [ids.student]);
       await client.query('DELETE FROM free_period_bookings WHERE student_id=$1', [ids.student]);
       await client.query('DELETE FROM activity_registrations WHERE student_id=$1', [ids.student]);
       await client.query('DELETE FROM personal_tasks WHERE student_id=$1', [ids.student]);
       await client.query('DELETE FROM attendance_records WHERE student_id=$1', [ids.student]);
-      await client.query('DELETE FROM notifications WHERE user_id IN ($1,$2,$3,$4)', [ids.student,ids.faculty1,ids.faculty2,ids.coordinator]);
+      await client.query('DELETE FROM notifications WHERE user_id=ANY($1::uuid[])', [[ids.student,...demoFaculty,ids.coordinator]]);
       await client.query('DELETE FROM wellbeing_checkins WHERE student_id=$1', [ids.student]);
       await client.query('DELETE FROM poll_responses WHERE student_id=$1', [ids.student]);
       await client.query('UPDATE rules SET max_major_per_day=1,min_free_periods=2,swap_window_hours=24,monthly_swap_quota=3,min_attendance=75,capacity_buffer=2,max_consecutive=3,updated_by=$1,updated_at=now() WHERE id=true',[ids.coordinator]);
@@ -67,7 +93,7 @@ export async function runSeed({ reset = false } = {}) {
     const legacy = await client.query("SELECT id FROM deadlines WHERE created_by=$1 AND batch='CSE-F' AND title='Demo assessment' AND seed_key IS NULL", [ids.faculty1]);
     if (legacy.rowCount) await client.query('DELETE FROM deadlines WHERE id=ANY($1::uuid[])', [legacy.rows.map(x=>x.id)]);
     const week = (await client.query("SELECT to_char(date_trunc('week', now() AT TIME ZONE 'Asia/Kolkata'),'YYYY-MM-DD') AS monday")).rows[0].monday;
-    const dbms = courses.rows.find(c => c.code === 'CS402');
+    const dbms = courses.find(c => c.code === 'OS');
     const items = [
       ['quiz-tue', 'Systems reading check', 'quiz', 'minor', 1],
       ['major-thu-project', 'Data modelling project', 'project', 'major', 3],

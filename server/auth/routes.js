@@ -78,7 +78,7 @@ authRouter.get('/me', (req, res) => {
 authRouter.post('/demo-login', requireCsrf, async (req, res, next) => {
   try {
     if (process.env.DEMO_MODE !== 'true') return res.status(404).json({ error: 'Not found.' });
-    const parsed = z.object({ role: z.enum(['student', 'faculty', 'faculty1', 'faculty2', 'coordinator']) }).safeParse(req.body);
+    const parsed = z.object({ role: z.enum(['student', 'faculty', 'faculty1', 'faculty2', 'faculty3', 'faculty4', 'faculty5', 'faculty6', 'faculty7', 'coordinator']) }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Choose a valid demo role.' });
     const role = parsed.data.role === 'faculty' ? 'faculty1' : parsed.data.role;
     const configuredEmail = `demo.${role}@flexitime.demo`;
