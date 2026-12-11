@@ -237,7 +237,10 @@ scheduleRouter.post('/swaps', requireRole('student'), async (req,res,next) => {
       return swap;
     });
     res.status(201).json({swap:created});
-  } catch(error) { res.status(error.status||500).json({error:error.status?error.message:'Could not request this class swap.'}); }
+  } catch(error) {
+    if (!error.status) req.log?.error({err:error,studentId:req.session.user.id,courseId:parsed.data.courseId,fromOfferingId:parsed.data.fromOfferingId,toOfferingId:parsed.data.toOfferingId},'class slot swap request failed');
+    res.status(error.status||500).json({error:error.status?error.message:'Could not request this class swap.'});
+  }
 });
 
 scheduleRouter.post('/swaps/:id/decision', requireRole('faculty'), async (req,res,next) => {
