@@ -1,4 +1,4 @@
-import {renderWeeklyCalendar,renderSlotChoiceCards,renderWeeklyAttendance} from './scheduler.js';
+import {renderWeeklyCalendar,renderSlotChoiceCards,renderWeeklyAttendance} from './scheduler.js?v=course-slots-swaps-20261211b';
 
 const days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const dayName=n=>days[Number(n)]||'—';

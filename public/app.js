@@ -1,4 +1,4 @@
-import {studentDashboard,staffDashboard,weeklyPlanner,facultyAttendance,coordinatorAccounts,classSwaps} from './flexible-ui.js';
+import {studentDashboard,staffDashboard,weeklyPlanner,facultyAttendance,coordinatorAccounts,classSwaps} from './flexible-ui.js?v=course-slots-swaps-20261211b';
 const root=document.querySelector('#app');
 const roleNames={student:'Student',faculty:'Faculty',coordinator:'Coordinator'};
 let csrf='',user=null,route='overview',demoMode=false,wakeAttempts=0,recentAccountNotice='',loginRole='student';
