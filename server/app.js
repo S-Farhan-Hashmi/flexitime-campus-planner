@@ -11,7 +11,6 @@ import { deadlinesRouter } from './routes/deadlines.js';
 import { rulesRouter } from './routes/rules.js';
 import { workspaceRouter } from './routes/workspace.js';
 import { plannerRouter } from './routes/planner.js';
-import { swapDecisionRouter } from './routes/swap-decisions.js';
 import { scheduleRouter } from './routes/schedule.js';
 
 const PgStore = pgSession(session);
@@ -29,7 +28,6 @@ app.use('/api/auth', authRouter);
 app.use('/api', requireCsrf);
 app.use('/api/deadlines', deadlinesRouter);
 app.use('/api/rules', rulesRouter);
-app.use('/api/workspace/swaps', swapDecisionRouter);
 app.use('/api/schedule', scheduleRouter);
 app.use('/api/workspace', workspaceRouter);
 app.use('/api/planner', plannerRouter);
