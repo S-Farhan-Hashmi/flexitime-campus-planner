@@ -90,15 +90,28 @@ scheduleRouter.post('/availability', requireRole('faculty'), async (req,res,next
         VALUES($1,$2,$3,$4,$5,$6,$7,false) RETURNING *`,[parsed.data.courseId,req.session.user.id,parsed.data.weekday,parsed.data.slot,parsed.data.span,parsed.data.capacity,parsed.data.room])).rows[0];
     });
     res.status(201).json({offering});
-  } catch(error) { res.status(error.status||500).json({error:error.status?error.message:'Could not save availability.'}); }
+  } catch(error) {
+    if(!error.status) req.log?.error({err:error,facultyId:req.session.user.id,courseId:parsed.data.courseId},'Could not save faculty availability');
+    res.status(error.status||500).json({error:error.status?error.message:'Could not save availability.'});
+  }
 });
 
 scheduleRouter.delete('/availability/:id', requireRole('faculty'), async (req,res,next) => {
   try {
-    const result=await query(`UPDATE class_slot_offerings SET active=false WHERE id=$1 AND faculty_id=$2
-      AND NOT EXISTS(SELECT 1 FROM student_schedule_choices WHERE offering_id=$1) RETURNING id`,[req.params.id,req.session.user.id]);
-    if(!result.rowCount) return res.status(409).json({error:'This slot is not yours or still has students assigned. Ask students to choose another slot first.'});
-    res.json({ok:true});
+    const offering=await transaction(async client=>{
+      const result=await client.query(`SELECT o.id,c.code,o.weekday,o.slot FROM class_slot_offerings o
+        JOIN courses c ON c.id=o.course_id WHERE o.id=$1 AND o.faculty_id=$2 AND o.active=true FOR UPDATE OF o`,[req.params.id,req.session.user.id]);
+      if(!result.rowCount) throw fail(404,'This class slot is not available to cancel.');
+      const slot=result.rows[0];
+      const weekday=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][slot.weekday];
+      const time=`${String(8+slot.slot).padStart(2,'0')}:00`;
+      await client.query(`INSERT INTO notifications(user_id,title,body)
+        SELECT DISTINCT ch.student_id,$2,$3 FROM student_schedule_choices ch WHERE ch.offering_id=$1`,
+      [slot.id,`Class cancelled: ${slot.code}`,`${slot.code} on ${weekday} at ${time} has been cancelled by faculty. Choose another available time if needed.`]);
+      await client.query('UPDATE class_slot_offerings SET active=false WHERE id=$1',[slot.id]);
+      return slot;
+    });
+    res.json({ok:true,offeringId:offering.id});
   } catch(error) { next(error); }
 });
 

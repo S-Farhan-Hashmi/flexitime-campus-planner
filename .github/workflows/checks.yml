@@ -27,6 +27,7 @@ jobs:
       DEMO_MODE: "true"
       SEED_STUDENT_PASSWORD: CampusStudent2026
       SEED_FACULTY_PASSWORD: CampusFaculty2026
+      SEED_FACULTY2_PASSWORD: CampusFacultyTwo2026
       SEED_COORDINATOR_PASSWORD: CampusCoordinator2026
       PG_POOL_MAX: 3
       TZ: Asia/Kolkata

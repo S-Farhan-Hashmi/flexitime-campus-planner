@@ -16,7 +16,7 @@ export function renderWeeklyCalendar(data,{faculty=false}={}){
   const classes=(data.classes||[]).map(item=>{
     const day=Number(item.weekday),slot=Number(item.slot),span=Math.max(1,Number(item.span)||1);
     if(day<0||day>5||slot<0||slot>7)return '';
-    const teacherTools=faculty?`<button type="button" class="calendar-remove" data-action="remove-availability" data-id="${item.id}" aria-label="Remove availability">×</button>`:'';
+    const teacherTools=faculty?`<button type="button" class="calendar-remove" data-action="remove-availability" data-id="${item.id}" aria-label="Cancel class">×</button>`:'';
     return `<article class="calendar-event ${faculty?'faculty-event':'class-event'}" style="grid-column:${day+2};grid-row:${slot+3}/span ${Math.min(span,8-slot)}"><b>${esc(item.code)} · ${esc(item.name)}</b><span>${clock(slot)}–${clock(slot+span)} · ${esc(item.room||'Room TBA')}</span>${teacherTools}</article>`;
   }).join('');
   return `<div class="calendar-scroll"><div class="calendar-grid"><div class="calendar-corner" style="grid-column:1;grid-row:1">TIME</div>${headers}<div class="calendar-allday-label" style="grid-column:1;grid-row:2">DUE</div>${allDay}${timeRows}${classes}</div></div>`;
