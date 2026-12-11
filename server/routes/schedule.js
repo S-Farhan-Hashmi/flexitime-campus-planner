@@ -84,7 +84,7 @@ scheduleRouter.post('/availability', requireRole('faculty'), async (req,res,next
       }
       const collision = await client.query(`SELECT c.code,o.weekday,o.slot FROM class_slot_offerings o JOIN courses c ON c.id=o.course_id
         WHERE o.faculty_id=$1 AND o.active=true AND o.id IS DISTINCT FROM $2 AND o.weekday=$3
-        AND o.slot < $4+$5 AND o.slot+o.span > $4 LIMIT 1`,[req.session.user.id,sameId,parsed.data.weekday,parsed.data.slot,parsed.data.span]);
+        AND o.slot < ($4::int + $5::int) AND o.slot+o.span > $4::int LIMIT 1`,[req.session.user.id,sameId,parsed.data.weekday,parsed.data.slot,parsed.data.span]);
       if(collision.rowCount) throw fail(409,`Teacher time conflict: ${collision.rows[0].code} is already scheduled in that time range.`);
       if(sameId){
         if(same.rows[0].span!==parsed.data.span){
@@ -224,7 +224,7 @@ scheduleRouter.post('/swaps', requireRole('student'), async (req,res,next) => {
       const option=target.rows[0];
       const conflict=await client.query(`SELECT c.code FROM student_schedule_choices ch JOIN class_slot_offerings existing ON existing.id=ch.offering_id
         JOIN courses c ON c.id=ch.course_id WHERE ch.student_id=$1 AND ch.offering_id<>$2
-        AND existing.weekday=$3 AND existing.slot<$4+$5 AND existing.slot+existing.span>$4 LIMIT 1`,
+        AND existing.weekday=$3 AND existing.slot<($4::int + $5::int) AND existing.slot+existing.span>$4::int LIMIT 1`,
       [studentId,current.from_id,option.weekday,option.slot,option.span]);
       if(conflict.rowCount) throw fail(409,`That time conflicts with ${conflict.rows[0].code} in your timetable.`);
       const seat=await client.query('SELECT count(*)::int n FROM student_schedule_choices WHERE offering_id=$1',[option.id]);
@@ -267,7 +267,7 @@ scheduleRouter.post('/swaps/:id/decision', requireRole('faculty'), async (req,re
         if(!current.rowCount) throw fail(409,'The student schedule changed while this request was pending. Ask them to submit a new request.');
         const clash=await client.query(`SELECT c.code FROM student_schedule_choices ch JOIN class_slot_offerings o ON o.id=ch.offering_id
           JOIN courses c ON c.id=ch.course_id WHERE ch.student_id=$1 AND ch.offering_id<>$2 AND o.weekday=$3
-            AND o.slot<$4+$5 AND o.slot+o.span>$4 LIMIT 1`,[studentId,swap.from_offering_id,swap.to_weekday,swap.to_slot,swap.to_span]);
+            AND o.slot<($4::int + $5::int) AND o.slot+o.span>$4::int LIMIT 1`,[studentId,swap.from_offering_id,swap.to_weekday,swap.to_slot,swap.to_span]);
         if(clash.rowCount) throw fail(409,`Cannot approve: this time now conflicts with ${clash.rows[0].code}.`);
         const seat=await client.query('SELECT count(*)::int n FROM student_schedule_choices WHERE offering_id=$1',[swap.to_offering_id]);
         if(seat.rows[0].n>=target.rows[0].capacity) throw fail(409,'Cannot approve: the alternative slot has filled up.');
