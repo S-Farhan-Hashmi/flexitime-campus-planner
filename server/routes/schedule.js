@@ -108,6 +108,9 @@ scheduleRouter.delete('/availability/:id', requireRole('faculty'), async (req,re
       await client.query(`INSERT INTO notifications(user_id,title,body)
         SELECT DISTINCT ch.student_id,$2,$3 FROM student_schedule_choices ch WHERE ch.offering_id=$1`,
       [slot.id,`Class cancelled: ${slot.code}`,`${slot.code} on ${weekday} at ${time} has been cancelled by faculty. Choose another available time if needed.`]);
+      // Remove the cancelled enrolments too, so capacity is freed and a future
+      // re-publication never silently restores a student's cancelled class.
+      await client.query('DELETE FROM student_schedule_choices WHERE offering_id=$1',[slot.id]);
       await client.query('UPDATE class_slot_offerings SET active=false WHERE id=$1',[slot.id]);
       return slot;
     });

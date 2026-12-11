@@ -32,6 +32,9 @@ export async function runSeed({ reset = false } = {}) {
       if (role === 'faculty1' || role === 'faculty2') await client.query('INSERT INTO faculty_profiles(user_id) VALUES($1) ON CONFLICT DO NOTHING', [id]);
     }
     await client.query('INSERT INTO courses(code,name,faculty_id) VALUES ($1,$2,$3),($4,$5,$6) ON CONFLICT(code) DO UPDATE SET faculty_id=EXCLUDED.faculty_id', ['CS401','Data Structures and Algorithms',ids.faculty1,'CS402','Database Management Systems',ids.faculty2]);
+    // Transfer legacy and custom demo-course availability along with ownership.
+    await client.query(`UPDATE class_slot_offerings o SET faculty_id=c.faculty_id
+      FROM courses c WHERE c.id=o.course_id AND c.code IN ('CS401','CS402')`);
     const courses = await client.query('SELECT id,code FROM courses WHERE code IN ($1,$2)', ['CS401','CS402']);
     await client.query("UPDATE courses SET credits=CASE code WHEN 'CS401' THEN 4 WHEN 'CS402' THEN 3 ELSE credits END WHERE code IN ('CS401','CS402')");
     for (const course of courses.rows) {
@@ -47,7 +50,7 @@ export async function runSeed({ reset = false } = {}) {
     await client.query(`INSERT INTO class_slot_offerings(course_id,faculty_id,weekday,slot,span,capacity,room,is_default)
       SELECT c.id,c.faculty_id,v.weekday,v.slot,1,60,v.room,true FROM courses c
       JOIN (VALUES ('CS401',4,1,'B-204'),('CS401',5,1,'B-204'),('CS402',0,3,'C-108')) v(code,weekday,slot,room) ON v.code=c.code
-      ON CONFLICT(course_id,weekday,slot) DO UPDATE SET faculty_id=EXCLUDED.faculty_id,is_default=true,active=true,capacity=EXCLUDED.capacity,room=EXCLUDED.room`);
+      ON CONFLICT(course_id,weekday,slot) DO UPDATE SET faculty_id=EXCLUDED.faculty_id,is_default=true,capacity=EXCLUDED.capacity,room=EXCLUDED.room`);
     if (reset) {
       await client.query("DELETE FROM deadlines WHERE seed_key LIKE 'demo:%' OR (created_by=$1 AND batch='CSE-F' AND title='Demo assessment' AND seed_key IS NULL)", [ids.faculty1]);
       await client.query('DELETE FROM swap_requests WHERE student_id=$1', [ids.student]);

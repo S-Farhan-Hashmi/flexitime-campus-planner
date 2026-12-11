@@ -49,10 +49,18 @@ try{
   assert.equal((await api(faculty,`/api/schedule/availability/${cancelled}`,{method:'DELETE',headers:{'x-csrf-token':faculty.csrf}})).status,200,'faculty can cancel a slot selected by students');
   const afterCancellation=await jsonOk(a,'/api/schedule/choices');
   assert.ok(!afterCancellation.courses.find(item=>item.id===course.id).offerings.some(item=>item.id===cancelled),'cancelled slot is no longer offered to students');
+  assert.ok(!afterCancellation.courses.find(item=>item.id===course.id).selectedOfferingIds.includes(cancelled),'cancellation removes the student’s selection and frees capacity');
   const studentWeek=await jsonOk(a,'/api/workspace/week');
   assert.ok(!studentWeek.classes.some(item=>item.id===cancelled),'cancelled slot disappears from the student timetable');
   const notices=await jsonOk(a,'/api/workspace/notifications');
   assert.ok(notices.notifications.some(item=>item.title==='Class cancelled: CS401'),'affected student is notified');
+  const defaultSlot=(await pool.query('SELECT id FROM class_slot_offerings WHERE course_id=$1 AND id=ANY($2::uuid[]) AND is_default=true AND active=true LIMIT 1',[course.id,selectedIds])).rows[0];
+  assert.ok(defaultSlot,'student has a selected default slot');
+  assert.equal((await api(faculty,`/api/schedule/availability/${defaultSlot.id}`,{method:'DELETE',headers:{'x-csrf-token':faculty.csrf}})).status,200,'faculty can cancel a default slot too');
+  assert.ok(!((await jsonOk(a,'/api/schedule/choices')).courses.find(item=>item.id===course.id).selectedOfferingIds).includes(defaultSlot.id),'cancelled default slot is removed from the student selection');
+  await runSeed();
+  const stillInactive=await pool.query('SELECT active FROM class_slot_offerings WHERE id=$1',[defaultSlot.id]);
+  assert.equal(stillInactive.rows[0].active,false,'startup seeding does not resurrect faculty-cancelled default slots');
   const free=await jsonOk(a,'/api/workspace/free-periods');const period=free.periods[0];assert.ok(period);
   await pool.query('UPDATE free_periods SET capacity=1 WHERE id=$1',[period.id]);
   const bookings=await Promise.all([a,b].map((s,i)=>api(s,`/api/workspace/free-periods/${period.id}/book`,{method:'POST',body:JSON.stringify({category:`Study ${i}`}),headers:{'content-type':'application/json','x-csrf-token':s.csrf}})));
