@@ -59,13 +59,16 @@ export async function runSeed({ reset = false } = {}) {
         occupied.add(key);sessions.push({course,meeting,weekday,slot,isDefault:true});
       }
     }
-    const alternatives=[];
-    for(let weekday=0;weekday<6;weekday++)for(let slot=0;slot<8;slot++)if(!occupied.has(`${weekday}:${slot}`))alternatives.push({weekday,slot});
+    // Give every required weekly meeting four distinct weekend alternatives.
+    // Faculty accounts own one course apiece in the demo, so these options do
+    // not overlap another meeting taught by the same faculty member. Different
+    // courses may offer the same cells; the student collision check filters
+    // conflicts against that student's other selected classes.
+    const alternatives=Array.from({length:16},(_,index)=>({weekday:index<8?4:5,slot:index%8}));
     for(const meeting of sessions){
-      const alternative=alternatives.shift();
-      if(!alternative)throw new Error('Not enough weekly timetable cells to seed a swap option per class.');
       const room=meeting.course.code==='DTL'?'Lab 1':'Room '+String.fromCharCode(65+courseOrder.get(meeting.course.code))+'-204';
-      for(const option of [meeting,{...alternative,course:meeting.course,meeting:meeting.meeting,isDefault:false}]){
+      const meetingAlternatives=Array.from({length:4},(_,index)=>alternatives[((meeting.meeting-1)*4+index)%alternatives.length]);
+      for(const option of [meeting,...meetingAlternatives.map(cell=>({...cell,course:meeting.course,meeting:meeting.meeting,isDefault:false}))]){
         await client.query(`INSERT INTO class_slot_offerings(course_id,faculty_id,meeting_number,weekday,slot,span,capacity,room,is_default)
           VALUES($1,$2,$3,$4,$5,1,500,$6,$7)
           ON CONFLICT(course_id,weekday,slot) DO NOTHING`,
