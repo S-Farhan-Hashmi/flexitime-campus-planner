@@ -40,8 +40,8 @@ export async function runSeed({ reset = false } = {}) {
     }
     const demoFaculty=Array.from({length:7},(_,index)=>ids[`faculty${index+1}`]);
     await client.query(`UPDATE courses SET faculty_id=CASE code
-      WHEN 'MATH' THEN $1 WHEN 'DSA' THEN $2 WHEN 'ADLD' THEN $3
-      WHEN 'OS' THEN $4 WHEN 'QUANTUM' THEN $5 WHEN 'ELECTIVES' THEN $6 WHEN 'DTL' THEN $7 END
+      WHEN 'MATH' THEN $1::uuid WHEN 'DSA' THEN $2::uuid WHEN 'ADLD' THEN $3::uuid
+      WHEN 'OS' THEN $4::uuid WHEN 'QUANTUM' THEN $5::uuid WHEN 'ELECTIVES' THEN $6::uuid WHEN 'DTL' THEN $7::uuid END
       WHERE faculty_id IS NULL OR faculty_id=ANY($8::uuid[])`,[...demoFaculty,demoFaculty]);
     await client.query(`UPDATE class_slot_offerings o SET faculty_id=c.faculty_id
       FROM courses c WHERE c.id=o.course_id AND c.faculty_id IS NOT NULL`);
